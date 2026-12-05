@@ -26,10 +26,15 @@ public class MainActivity extends AppCompatActivity {
     private SharedPreferences prefs;
 
     // ── Your Netlify URL — this is the ONLY thing to update ──────
-    private static final String NETLIFY_URL = "https://namaz-ontime.netlify.app/";
+    private static final String NETLIFY_URL = "https://namaz-ontime.mohummedusman.workers.dev/";
     private static final String APP_URL     = NETLIFY_URL + "/";
     private static final String CONFIG_URL  = NETLIFY_URL + "/api-config.json";
     // ─────────────────────────────────────────────────────────────
+
+    // ── Ek-dafa migration: purana data (Netlify origin) naye (Cloudflare) origin par le aana ──
+    private static final String OLD_URL = "https://namaz-ontime.netlify.app/";
+    private boolean migrating = false;
+    private boolean migrationDone = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,7 +74,12 @@ public class MainActivity extends AppCompatActivity {
         swipe       = findViewById(R.id.swipeRefresh);
         progressBar = findViewById(R.id.progressBar);
         setupWebView();
-        webView.loadUrl(APP_URL);
+        if (!prefs.getBoolean("migrated_v1", false)) {
+            migrating = true;
+            webView.loadUrl(OLD_URL);
+        } else {
+            webView.loadUrl(APP_URL);
+        }
         swipe.setOnRefreshListener(() -> webView.reload());
         swipe.setColorSchemeColors(0xFF1A56DB, 0xFF4A9EFF, 0xFF22C55E);
     }
@@ -94,6 +104,11 @@ public class MainActivity extends AppCompatActivity {
             @Override public void onPageFinished(WebView v, String u) {
                 if(progressBar!=null) progressBar.setVisibility(View.GONE);
                 if(swipe!=null) swipe.setRefreshing(false);
+                if (migrating && !migrationDone && u != null && u.startsWith(OLD_URL)) {
+                    migrationDone = true;
+                    extractOldDataThenSwitch();
+                    return;
+                }
                 injectUserData();
                 startGSheetSync();
             }
@@ -105,12 +120,35 @@ public class MainActivity extends AppCompatActivity {
                 }
                 return false;
             }
+            @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+                // Purana (Netlify) site na khule to atka na rahe — bina data ke naye address par chale jayein
+                if (migrating && !migrationDone && req.isForMainFrame()) {
+                    migrationDone = true;
+                    migrating = false;
+                    prefs.edit().putBoolean("migrated_v1", true).apply();
+                    webView.loadUrl(APP_URL);
+                }
+            }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override public void onGeolocationPermissionsShowPrompt(String o, GeolocationPermissions.Callback cb) {
                 cb.invoke(o, true, false);
             }
+        });
+    }
+
+    private void extractOldDataThenSwitch() {
+        // Purane (Netlify) origin ka poora app-data (nt2_*) nikaal kar phone mein mehfooz karein,
+        // phir naye (Cloudflare) origin par chale jayein — yeh sirf ek dafa, har phone par, hota hai.
+        String js = "(function(){try{var ls={};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);"
+                  + "if(/^nt2_/.test(k))ls[k]=localStorage.getItem(k);}return JSON.stringify(ls);}catch(e){return '{}';}})();";
+        webView.evaluateJavascript(js, result -> {
+            String data = "{}";
+            try { data = (String) new org.json.JSONTokener(result).nextValue(); } catch (Exception ignored) {}
+            prefs.edit().putString("migration_data", data).putBoolean("migrated_v1", true).apply();
+            migrating = false;
+            webView.loadUrl(APP_URL);
         });
     }
 
@@ -156,6 +194,8 @@ public class MainActivity extends AppCompatActivity {
             } catch(Exception e){return "{}";}
         }
         @JavascriptInterface public void refreshFromSheet() { runOnUiThread(()->startGSheetSync()); }
+        @JavascriptInterface public String getMigrationData() { return prefs.getString("migration_data",""); }
+        @JavascriptInterface public void migrationImported() { prefs.edit().remove("migration_data").apply(); }
         @JavascriptInterface public void logout() {
             runOnUiThread(()->{
                 prefs.edit().putBoolean("setup_done",false).apply();
