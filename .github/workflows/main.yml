@@ -23,7 +23,7 @@ jobs:
       run: |
         rm -rf app/src/main/res/mipmap-anydpi* app/src/main/res/drawable-anydpi* 2>/dev/null || true
         find app/src/main/res -path '*mipmap*' -name 'ic_launcher*' -delete
-        curl -fsSL -o /tmp/icon512.png "https://namaz-ontime.netlify.app/icon-512.png?v=$(date +%s)" || { echo "ICON DOWNLOAD FAILED: pehle Netlify par zip deploy karein"; exit 1; }
+        curl -fsSL -o /tmp/icon512.png "https://namaz-ontime.mohummedusman.workers.dev/icon-512.png?v=$(date +%s)" || { echo "ICON DOWNLOAD FAILED: pehle Cloudflare par deploy karein"; exit 1; }
         pip install pillow
         python3 - << 'PY'
         from PIL import Image, ImageDraw
